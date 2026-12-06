@@ -1,11 +1,19 @@
 {
-  "version": 34,
+  "version": 43,
+  "libs": [
+    {
+      "name": "ladder",
+      "url": "cardlib/ladder.py",
+      "sha256": "481793110a0d3215725d2b1ccc3e25656cf9049264c2bc9008f472a1ce688fd1",
+      "version": 2
+    }
+  ],
   "plugins": [
     {
       "name": "articles",
       "url": "plugins/articles.py",
-      "version": 26,
-      "sha256": "64b67d8c190fa9eb9f075c7a42990687dd15751260681a933ed047d7524d7c1a"
+      "version": 34,
+      "sha256": "9869962de7a0ccd741c0e973f9f8ad12b92a071550bb7f6bfbf4fa6d672b943e"
     },
     {
       "name": "verbs",
@@ -23,5 +31,17 @@
       "ts": "entry.1021617650",
       "versions": "entry.492937539"
     }
-  }
+  },
+  "data": [
+    {
+      "url": "data/de_nouns.csv",
+      "sha256": "65d344a2cb1661d4d2e6df428c971162c9692f3e390f1ebc83bc3f0dd0f580e8",
+      "version": 1
+    },
+    {
+      "url": "data/de_verbs.csv",
+      "sha256": "f16c7964245086a7fe511fa4f572d5ea981d83644f25b243023fa5a9eddb334b",
+      "version": 1
+    }
+  ]
 }

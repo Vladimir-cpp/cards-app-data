@@ -1,6 +1,9 @@
 """Режим «Артикли»: показывается существительное, надо выбрать der/die/das."""
 
+import inspect
 import random
+
+from cardlib.ladder import Ladder, Step
 
 PLUGIN = "articles"
 
@@ -52,324 +55,6 @@ ARTICLES = ("der", "die", "das")
 PLURAL = "die"
 PLURAL_ACCENT = "plural"
 
-# артикль не хранится, а выводится: род — свойство лексемы, и держать рядом с
-# ним ещё и артикль значило бы держать одно и то же дважды
-GENUS = {"m": "der", "f": "die", "n": "das"}
-
-
-# Определители ein-склонения: `ein Tisch`, `mein Tisch`, но `eine Blume`,
-# `meine Blume`. Окончание `-e` есть только у женского, поэтому предложение с
-# ними про род всё-таки говорит — не так прямо, как `der Tisch`, но говорит.
-EIN = ("ein", "kein", "mein", "dein", "sein", "ihr", "unser", "euer")
-
-# источник строки словаря, поставленной рукой (tools/dictionary.py, HAND).
-# Здесь он значение данных, а не ссылка на инструмент: плагин про инструменты
-# не знает и знать не должен
-HAND = "рука"
-DETERMINERS = {
-    "der": ("der",) + EIN,
-    "das": ("das",) + EIN,
-    "die": ("die",) + tuple(word + "e" for word in EIN),
-}
-
-# Косвенные определители для ступени 2. Требование к определителю:
-# 1. Показывает род **однозначно** (не совпадает с другими родами в косвенном)
-# 2. Для A1 уровня — только винительный падеж (не дательный, не родительный)
-#
-# МУЖСКОЙ (der Tisch):
-#   Винительный (указательные однозначны, ein-формы точны):
-#     - Определённый: den Tisch (⚠️  совпадает с дат./род. среднего: dem, des)
-#     - Указательные: diesen, jenen, welchen → однозначны (у среднего: dieses, jenes)
-#     - Неопр. ein-формы: einen Tisch, keinen Tisch, meinen Tisch, deinen Tisch, ...
-#   ✓ Указательные и -en окончания не совпадают со средним
-#
-# ЖЕНСКИЙ (die Blume):
-#   Винительный (совпадает с именительным, но окончания однозначны):
-#     - Определённый: die Blume (совпадает с им., но это OK для A1)
-#     - Указательные: diese Blume, jene Blume, welche Blume
-#     - Неопр. ein-формы: eine Blume, keine Blume, meine Blume (окончание -e)
-#   ✓ Окончание -e во всех косвенных показывает женский род (не совпадает с м./ср.)
-#
-# СРЕДНИЙ (das Haus):
-#   Винительный (совпадает с именительным, окончания точно показывают род):
-#     - Определённый: das Haus (совпадает с им., но это OK)
-#     - Указательные: dieses Haus, jenes Haus, welches Haus (окончание -es!)
-#     - Неопр. ein-формы: ein Haus, kein Haus, mein Haus (неизменны в им./вин.)
-#     - Прилаг.: ein neues Haus, meines Hauses (окончание -es показывает род)
-#   ✓ Указательные и прилаг. окончания -es точно показывают средний (не совпадают)
-#
-# `euer` и `unser` при окончании теряют `e` (eure, euren, unsre), обе живые.
-_SHORT = {"euer": "eur", "unser": "unsr"}
-_STEMS = tuple(EIN) + tuple(_SHORT.values())
-
-OBLIQUE = {
-    "der": ("diesen", "jenen", "welchen") + tuple(stem + "en" for stem in _STEMS),
-    "die": ("diese", "jene", "welche") + tuple(stem + "e" for stem in _STEMS),
-    "das": ("dieses", "jenes", "welches") + tuple(stem + "es" for stem in _STEMS),
-}
-
-
-# --- суффиксы: считаются на сборке, на телефон едут колонкой -----------------
-#
-# Правило одно, и оно всё:
-#
-#     суффикс предсказывает тот же род, что у слова → подсказка
-#     суффикс предсказывает другой род              → подсказки нет
-#
-# Второй строки раньше не было: «надёжный» суффикс показывался независимо от
-# рода, и на настоящем словаре четыре слова получали строку, называвшую
-# неверный ответ (`der Termin` → «-in, die»). Считать это исключением и как-то
-# помечать — лишняя работа и лишнее понятие: слово, у которого суффикс врёт,
-# идёт **без опоры**, ровно как слово без суффикса вовсе. Тем же правилом
-# отпала проверка «есть ли базовое слово для -in» вместе с кэшем словаря.
-#
-# Порога надёжности нет и не нужно. `-er` угадывает в 56% случаев, но про
-# `der Lehrer` говорит правду, а про `die Butter` не скажет ничего — порог
-# отсекал бы правду ради статистики про другие слова.
-#
-# Считается это **на ноутбуке**: совпадает ли суффикс с родом, там известно, и
-# подсказка приезжает колонкой колоды, а не вычисляется в рантайме. Тогда
-# врущая подсказка до телефона физически не доезжает — тот же принцип, что в
-# Р-13: морфология это импортёр, а не телефон.
-#
-# Точности рядом — по словарю, их меряет `tools/analyze_suffixes.py` и ругается,
-# если записанное отстало. Здесь они **не влияют ни на что** и лежат записью
-# факта: малая выборка видна по числу, и «100% из одного слова» это совпадение,
-# а не правило.
-SUFFIXES = {
-    # суффикс: (род, пояснение, точность, слов в словаре)
-    "chen": ("das", "уменьшительное", 1.00, 2),
-    "lein": ("das", "уменьшительное", 1.00, 0),
-    "ment": ("das", "французское", 1.00, 2),
-    "ium":  ("das", "латинское", 1.00, 1),
-    "um":   ("das", "латинское окончание", 1.00, 3),
-    "ma":   ("das", "греческое окончание", 0.00, 0),
-    "ung":  ("die", "действие", 1.00, 17),
-    "heit": ("die", "качество", 1.00, 2),
-    "keit": ("die", "возможность", 1.00, 2),
-    "tion": ("die", "действие", 1.00, 2),
-    "sion": ("die", "действие", 1.00, 1),
-    "tät":  ("die", "качество", 1.00, 1),
-    "in":   ("die", "женская форма", 0.33, 6),
-    "or":   ("der", "деятель", 1.00, 1),
-    "ling": ("der", "уменьшительное", 1.00, 1),
-    "ist":  ("der", "профессия", 0.00, 0),
-    "er":   ("der", "деятель", 0.56, 48),
-    "ant":  ("der", "профессия", 0.00, 1),
-}
-
-# Корень короче — не корень: `Bein` это не `B` плюс `-ein`, а `Wein` не `We`
-# плюс `-in`. Четыре буквы отсекают почти все такие находки даром.
-MIN_ROOT = 4
-
-
-def suffix_of(word):
-    """Самый длинный суффикс из таблицы, оставляющий корень. Или пусто."""
-    low = word.lower()
-    for suffix in sorted(SUFFIXES, key=len, reverse=True):
-        if low.endswith(suffix) and len(low) - len(suffix) >= MIN_ROOT:
-            return suffix
-    return ""
-
-
-def suffix_hint(word, article):
-    """(суффикс, пояснение) для колоды. Род не совпал — пусто, а не «исключение»."""
-    suffix = suffix_of(word)
-    if not suffix:
-        return "", ""
-    gender, note = SUFFIXES[suffix][0], SUFFIXES[suffix][1]
-    return (suffix, note) if gender == article else ("", "")
-
-
-def has(sentence, part):
-    """Стоит ли `part` в предложении **отдельным словом**, а не куском другого.
-
-    Границы проверяются с обеих сторон: иначе `Tische` находилось бы по
-    `Tisch`, а `keine Blume` — по `kein Blume`, и обе находки были бы про
-    другую форму, то есть про другой ответ.
-    """
-    text, head = sentence.lower(), part.lower()
-    at = text.find(head)
-    while at != -1:
-        after = at + len(head)
-        before = text[at - 1] if at else " "
-        if not before.isalpha() and (after >= len(text)
-                                     or not text[after].isalpha()):
-            return True
-        at = text.find(head, at + 1)
-    return False
-
-
-def shows_word(sentence, word):
-    """Стоит ли в предложении **та самая** форма, которую спрашивает карточка.
-
-    Карточка спрашивает род `Haus`, а `Die Häuser sind alt` — предложение про
-    `Häuser`. Оно верное, полезное и даже с артиклем, но слова `Haus` в нём
-    нет: глаз ищет на карточке одно, а находит другое, и связка «слово —
-    артикль», ради которой пример и показывают, не возникает вовсе.
-
-    Отсюда же отбраковка `nach Hause`: дательное `-e` — другая форма, а падежей
-    на этой ступени ещё не проходили, и объяснить разницу нечем.
-    """
-    return has(sentence, word)
-
-
-def shows_gender(sentence, article, word):
-    """Стоит ли слово в предложении при определителе своего рода."""
-    return any(has(sentence, f"{determiner} {word}")
-               for determiner in DETERMINERS[article])
-
-
-def misleads(sentence, article, word):
-    """Стоит ли слово при **чужом** определённом артикле.
-
-    Отбраковывается и **правильный** немецкий, и это не перестраховка.
-    `Ich suche die Schlüssel` — верное предложение с множественным; `an der
-    Anmeldung` — верный дательный женского рода. Но карточка спрашивает
-    `der/die/das` и учит **ассоциацией**: рядом со словом окажется чужой
-    артикль, и запомнится он, а падежей на этой ступени ещё не проходили.
-    Такой пример хуже, чем никакого, поэтому в запасные он не идёт.
-
-    Именно поэтому проверка смотрит на форму, а не на падеж: разбирать падеж
-    незачем, если результат один — пример не годится.
-    """
-    return any(has(sentence, f"{other} {word}")
-               for other in ARTICLES if other != article)
-
-
-def pick_example(view, lexeme, article, word):
-    """Какой пример встанет на карточку, когда их несколько.
-
-    Предпочтения, от старшего к младшему:
-
-    1. **определённый артикль при слове**: `Der Führerschein ist weg` учит
-       роду прямо, а `Er hat keinen Führerschein` — через склонение, которого
-       на A1 ещё нет. Здесь это старше всего, включая руку: карточка
-       спрашивает род, и пример, показывающий его непрозрачно, не делает
-       своей работы, кем бы он ни был предложен;
-    2. **рука** — пример, добавленный человеком с карточки: среди равных по
-       прозрачности он старше, потому что человек смотрел, а отбор угадывает;
-    3. **ein-определитель** (`ein`, `kein`, `mein`): род виден по окончанию —
-       не так прямо, но виден;
-    4. **короче — лучше**: длинное предложение на карточке дочитывают реже.
-
-    Обязательного два, и они не предпочтения: в предложении стоит **та самая**
-    форма, которую спрашивает карточка, и оно не врёт про род.
-    """
-    best = None
-    for row in view.examples(lexeme):
-        text = (row.get("de") or "").strip()
-        if not shows_word(text, word) or misleads(text, article, word):
-            continue
-        rank = (0 if has(text, f"{article} {word}") else 1,
-                0 if (row.get("source") or "").strip() == HAND else 1,
-                0 if shows_gender(text, article, word) else 1,
-                len(text))
-        if best is None or rank < best[0]:
-            best = (rank, text, (row.get("ru") or "").strip())
-    return (best[1], best[2]) if best else ("", "")
-
-
-def shows_gender_obliquely(sentence, article, word):
-    """Стоит ли слово при косвенном определителе **своего** рода."""
-    return any(has(sentence, f"{determiner} {word}")
-               for determiner in OBLIQUE[article])
-
-
-def names_article(sentence, word):
-    """Стоит ли рядом со словом голый артикль — то есть сам ответ."""
-    return any(has(sentence, f"{other} {word}") for other in ARTICLES)
-
-
-def pick_oblique(view, lexeme, article, word):
-    """Пример для ступени 2: род закодирован, но не назван.
-
-    Правило A1 (`pick_example` выше) поднимает наверх именительный со своим
-    артиклем — и для ступени 2 это ровно то, что не годится: `Das Haus ist
-    weiß` не подсказка, а ответ, набранный в той же строке. Здесь порядок
-    обратный, и это не другая функция, а другой порядок в той же работе.
-
-    Обязательных три: та самая форма слова, определитель из `OBLIQUE` прямо
-    при ней и **ни одного голого артикля** рядом со словом. Третье жёстче,
-    чем кажется: `Ich sehe das Haus` про род говорит правду, но говорит её
-    словом `das`, и расшифровывать там нечего.
-
-    Предпочтения: рука старше отбора, короткое старше длинного. Пусто —
-    материала для ступени у слова нет, и карточка на ней пропускается вверх.
-    """
-    best = None
-    for row in view.examples(lexeme):
-        text = (row.get("de") or "").strip()
-        if not shows_word(text, word) or names_article(text, word):
-            continue
-        if not shows_gender_obliquely(text, article, word):
-            continue
-        rank = (0 if (row.get("source") or "").strip() == HAND else 1, len(text))
-        if best is None or rank < best[0]:
-            best = (rank, text, (row.get("ru") or "").strip())
-    return (best[1], best[2]) if best else ("", "")
-
-
-def example_problem(card, sentence):
-    """Чем предложенный пример **слабее** прочих. Пусто — годится как есть.
-
-    Это не запрет: отбором распоряжается `pick_example`, и добавленный
-    человеком пример встанет на карточку, даже если ответ здесь непустой.
-    Слова эти нужны разбору правок — чтобы в журнале было видно, чем пример
-    слаб, — а не для того, чтобы что-то отменить.
-
-    Спрашивают отсюда, а не из инструмента: чем плох пример к артиклю, знает
-    колода, а не разбор правок. Плагин едет обновлением контента, инструмент —
-    нет, и правило, положенное не туда, чинится потом сборкой APK.
-
-    Два требования, и они разной силы.
-    **Та самая форма** — жёсткое: `Die Häuser sind alt` про `Haus` ничего не
-    показывает, глаз ищет одно, а находит другое.
-    **Именительный со своим артиклем** — правило A1: `Der Führerschein ist weg`
-    учит роду, `Er hat keinen Führerschein` учит падежу, которого на этой
-    ступени ещё нет. Косвенный определитель про род говорит, но непрозрачно:
-    чтобы вывести из `keinen` мужской род, надо уже знать склонение — то есть
-    пример требует знания, ради которого показан.
-    """
-    sentence = (sentence or "").strip()
-    word, article = card["word"], card["answer"]
-    if not sentence:
-        return "пусто"
-    if not shows_word(sentence, word):
-        return f"в предложении нет формы «{word}»"
-    if not has(sentence, f"{article} {word}"):
-        return f"«{article} {word}» в именительном не стоит — на A1 рано"
-    return ""
-
-
-def build(view):
-    """Карточки этой колоды из словаря (tools/build_deck.py).
-
-    Существительное без рода пропускается молча: у `Eltern` и `Leute` его нет
-    вовсе, они бывают только во множественном, и артикль у них спрашивать
-    нечего. Это не пробел в данных, а свойство слова.
-    """
-    for lexeme in view.lexemes:
-        row = view.row(lexeme)
-        if (row.get("pos") or "").strip() != "noun":
-            continue
-        article = GENUS.get((row.get("gender") or "").strip())
-        if not article or not view.allows(None):
-            continue
-        word = (row.get("lemma") or "").strip()
-        example, example_ru = pick_example(view, lexeme, article, word)
-        oblique, oblique_ru = pick_oblique(view, lexeme, article, word)
-        # суффиксная опора считается здесь, на ноутбуке, и уезжает готовой
-        suffix, suffix_note = suffix_hint(word, article)
-        # множественное хранится голой формой: `die` перед ним — не данные, а
-        # правило немецкого, и знает его плагин, а не таблица
-        yield {"lexeme": lexeme, "noun": word,
-               "article": article, "translation": view.sense(lexeme),
-               "plural": view.form(lexeme, "pl"),
-               "example": example, "example_ru": example_ru,
-               "oblique": oblique, "oblique_ru": oblique_ru,
-               "suffix": suffix, "suffix_note": suffix_note}
-
 
 def make_card(row):
     word = (row.get("noun") or "").strip()
@@ -420,23 +105,15 @@ def make_card(row):
 # `engine/scheduler.py: INTRO_RUNGS = ()` держит вторую половину отключения —
 # без него показ блоком остался бы включён движком независимо от того, что
 # тут в STEPS. Возврат — TODO, «Порядок ступеней считается по журналу».
-STEPS = (
-    "ShownWithGenderHint",   # 0  косвенный пример: род закодирован определителем
-    "ShownWithSuffixHint",   # 1  суффикс называет окончание, но не сам род
-    "GroupOfKnownWords",     # 2  дан артикль, выбрать слово; соседи знакомы
-    "GroupOfShakyWords",     # 3  то же, но соседи сами шатаются
-    "ChoiceOfTwo",           # 4  один неверный артикль погашен заранее
-    "ChoiceOfThree",         # 5  der / die / das — то, чем колода была всегда
-)
-RUNG = {name: number for number, name in enumerate(STEPS)}
-TOP_RUNG = len(STEPS) - 1
+# Сами ступени — `LADDER` ниже, после форм: каждая объявлена в одном месте
+# (имя, форма, чем её показать), а `STEPS`, `RUNG`, `TOP_RUNG` и `WANTS`
+# выводятся из неё, чтобы движок и тесты видели прежние имена.
 
 # Пожелания к пулу отвлекающих: ступень **называет**, каких слов хочет рядом, и
 # сама в прогресс не смотрит. Насколько слово знакомо, знает движок, он же эти
 # имена и разбирает (`scheduler.Deck.sample`, `pool.prefer`).
 KNOWN = "уверенные"
 SHAKY = "шаткие"
-WANTS = {"GroupOfKnownWords": KNOWN, "GroupOfShakyWords": SHAKY}
 
 # Подсказка обратного выбора. Слово в вопросе не стоит, стоит артикль, и без
 # этой строки экран читался бы как «ответьте что-нибудь».
@@ -467,6 +144,20 @@ def _other_genus(card):
     return where
 
 
+def _knows_wishes(sample):
+    """Понимает ли движок имена пожеланий. Спрашивается подписью, не ошибкой.
+
+    Раньше здесь ловился `TypeError` от самого вызова — и ловился заодно любой
+    `TypeError` **изнутри** `sample`: битая карточка в колоде выглядела бы как
+    старый движок, а ступень молча не складывалась бы у всех слов сразу.
+    Отличить одно от другого после факта нечем, а подпись известна до вызова.
+    """
+    try:
+        return "prefer" in inspect.signature(sample).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _group(card, ctx, wish):
     """Два отвлекающих из колоды под пожелание ступени или None.
 
@@ -477,116 +168,153 @@ def _group(card, ctx, wish):
     ступень **не сложилась**. Взять что попало и назвать это той же ступенью
     значило бы записать в историю не тот вопрос, который был задан.
     """
-    if ctx is None:
-        return None
-    try:
-        others, dropped = ctx.sample(2, like=card, where=_other_genus(card),
-                                     prefer=(wish,))
-    except TypeError:
+    if ctx is None or not _knows_wishes(ctx.sample):
         # движок старше контента: имён пожеланий он ещё не понимает. Тогда
         # ступень просто не складывается — приложение работает, а колода
         # обновится вместе с APK (И-5)
         return None
+    others, dropped = ctx.sample(2, like=card, where=_other_genus(card),
+                                 prefer=(wish,))
     if len(others) < 2 or wish in dropped:
         return None
     return others
 
 
-def material(card, step, ctx=None):
-    """Материал ступени: чем **именно** её показать, или None, если нечем.
+# --- материал ступеней ------------------------------------------------------
+#
+# Поиск идёт **до** задания, а не внутри него. Ступень выбирается только после
+# того, как её материал найден: слово без косвенного примера спрашивается
+# формой построже, а не подставленным наугад чужим примером (И-10). None —
+# материала нет, ступень пропускается вверх; словарь — нашёлся.
 
-    Поиск идёт **до** задания, а не внутри него. Ступень выбирается только
-    после того, как её материал найден: слово без косвенного примера
-    спрашивается формой построже, а не подставленным наугад чужим примером
-    (И-10). Отсюда и порядок в `plan` — вверх, а не вниз.
-    """
-    if step == "ShownWithGenderHint":
-        if card.get("oblique"):
-            return {"prop": card["oblique"], "prop_ru": card.get("oblique_ru", "")}
-        return None
-    if step == "ShownWithSuffixHint":
-        prop, prop_ru = _suffix_note(card)
-        return {"prop": prop, "prop_ru": prop_ru} if prop else None
-    if step in WANTS:
-        others = _group(card, ctx, WANTS[step])
+def _oblique_example(card, ctx):
+    if card.get("oblique"):
+        return {"prop": card["oblique"], "prop_ru": card.get("oblique_ru", "")}
+    return None
+
+
+def _suffix_support(card, ctx):
+    prop, prop_ru = _suffix_note(card)
+    return {"prop": prop, "prop_ru": prop_ru} if prop else None
+
+
+def _neighbours(wish):
+    def needs(card, ctx):
+        others = _group(card, ctx, wish)
         return {"others": others} if others else None
-    return {}
+    needs.wish = wish
+    return needs
+
+
+# --- формы вопроса ----------------------------------------------------------
+#
+# Форма — как спросить и как разобрать ответ. Ступень — имя, форма и чем её
+# показать. Раньше это было размазано по `material`, `render` (`if step in
+# WANTS`, `muted=… or step == "ChoiceOfTwo"`) и `check`; теперь поведение
+# ступени читается в одной строке `LADDER` (план перестройки, шаг 2 —
+# docs/refactoring-tasks.md). Формы возвращают те же словари, что и раньше:
+# контракт с движком (`spec`, `facade.normalize`) не меняется.
+
+class Choice:
+    """Слово вопросом, артикли вариантами. `muted` — гасить ли неверный заранее."""
+
+    def __init__(self, muted=False):
+        self.muted = muted
+
+    def ask(self, card, found, rng):
+        return _forward(card, muted=self.muted,
+                        prop=found.get("prop", ""),
+                        prop_ru=found.get("prop_ru", ""), rng=rng)
+
+    def judge(self, card, given, spec):
+        return _judged(card, given == card["answer"], card["answer"])
+
+
+class PickItem:
+    """Обратный выбор: дан артикль, выбрать из трёх слов своё."""
+
+    def ask(self, card, found, rng):
+        return _reverse(card, found["others"], rng)
+
+    def judge(self, card, given, spec):
+        result = _judged(card, given == card["word"].lower(), card["word"])
+        if not result["correct"] and spec:
+            # промах обратного выбора — это два провала, не один: не узнал
+            # целевое слово по остатку, **и** приписал чужой род тому, на что
+            # нажал. Второе бьёт по карточке отвлекающего — движок допишет его
+            # отдельным вызовом `record`, целевая карточка тут ни при чём
+            for other in spec.get("distractors") or ():
+                if given == other["word"].strip().lower():
+                    result["second"] = {"card_id": other["id"], "correct": False}
+                    break
+        return result
+
+
+class Show:
+    """Показ без вопроса: слово с артиклем, перевод, пример и «понятно»."""
+
+    def ask(self, card, found, rng):
+        return _showing(card)
+
+
+LADDER = Ladder(
+    # косвенный пример: род закодирован определителем
+    Step("ShownWithGenderHint", Choice(), needs=_oblique_example),
+    # суффикс называет окончание, но не сам род
+    Step("ShownWithSuffixHint", Choice(), needs=_suffix_support),
+    # дан артикль, выбрать слово; соседи знакомы
+    Step("GroupOfKnownWords", PickItem(), needs=_neighbours(KNOWN)),
+    # то же, но соседи сами шатаются
+    Step("GroupOfShakyWords", PickItem(), needs=_neighbours(SHAKY)),
+    # один неверный артикль погашен заранее
+    Step("ChoiceOfTwo", Choice(muted=True)),
+    # der / die / das — то, чем колода была всегда
+    Step("ChoiceOfThree", Choice()),
+)
+# Форма показа. В лестнице её нет с 29.08.2026 (жалоба: «сразу к выбору из
+# трёх, а надо постепенно»); вернуть — строка `Step("NewWords", SHOW)` внизу
+# `LADDER` (план перестройки, шаг 6: показ — ступень, исход «видел»)
+SHOW = Show()
+FORWARD, REVERSE = Choice(), PickItem()
+
+# имена — для движка (`STEPS` он берёт у колоды) и для тестов
+STEPS = LADDER.names
+RUNG = {name: number for number, name in enumerate(STEPS)}
+TOP_RUNG = len(STEPS) - 1
+WANTS = {step.name: step.wish for step in LADDER if step.wish}
 
 
 def plan(card, rung=None, ctx=None):
     """(имя ступени, её материал) — то, чем карточку сейчас спросят.
 
-    Отдельная функция, а не начало `render`, потому что ответ на вопрос «а чем
-    её вообще можно спросить» нужен раньше и в других местах: отчёт покрытия
-    считает его по всей колоде, а тест — по всем ступеням сразу.
-
-    Верхняя ступень не требует ничего ни от кого, поэтому подъём всегда чем-то
-    кончается, и отдельного «а если совсем ничего нет» писать не нужно.
+    Нужен раньше и в других местах, чем `render`: отчёт покрытия считает его
+    по всей колоде, а тест — по всем ступеням сразу.
     """
-    step = TOP_RUNG if rung is None else max(0, min(rung, TOP_RUNG))
-    for name in STEPS[step:]:
-        found = material(card, name, ctx)
-        if found is not None:
-            return name, found
-    return STEPS[-1], {}
+    step, found = LADDER.plan(card, rung, ctx)
+    return step.name, found
 
 
-def render(card, easier=False, rung=None, intro=False, ctx=None):
-    """Вопрос: перевод подсказкой, слово вопросом, три артикля вариантами.
+def render(card, rung=None, ctx=None, **_old):
+    """Вопрос по ступени карточки: форму выбирает лестница, не движок.
 
-    `intro` — не вопрос, а **показ**: слово сразу со своим артиклем, перевод и
-    пример. Раньше это была половина ступени `NewWords` (движок показывал блок,
-    потом спрашивал те же слова), но с 29.08.2026 `engine/scheduler.py:
-    INTRO_RUNGS` пуст, и движок сюда `intro=True` больше не передаёт — путь
-    остаётся на случай возврата показа. Оценки у показа нет: спрашивать то, что
-    стоит на экране, значит спрашивать умение читать.
+    `rung` — ступень карточки; движок номер хранит и двигает, но что такое
+    «легче» для артикля, знает только здесь. `ctx` — заход глазами задания:
+    колода для отвлекающих и след захода. Без него групповые ступени
+    пропускаются вверх — подставлять случайное значит врать про задание.
 
-    `rung` — ступень карточки. Форму по ней выбирает плагин: движок номер
-    хранит и двигает, но что такое «легче» для артикля, знает только здесь.
+    `easier` и `intro` движок с шага 6 плана перестройки не передаёт: повтор
+    после промаха — та же карточка ступенью ниже (`ChoiceOfThree` →
+    `ChoiceOfTwo`, где один артикль погашен), показ — ступень с формой `Show`.
+    Движок постарше их передаёт — `**_old` принимает и молчит.
 
-    `ctx` — заход глазами задания: колода, у которой можно спросить
-    отвлекающих, и след того, чем в этом заходе уже спрашивали (`ctx.recent`,
-    `ctx.asked`, `ctx.block`). Без него групповые ступени просто пропускаются
-    вверх: без второго и третьего слова обратный выбор не собрать, а
-    подставлять случайное — врать про задание. След пока не читается никем:
-    он для ступеней, где заданий будет несколько на одну (TODO).
-
-    `accents` — **роли**, а не цвета: плагин называет то, что знает про язык
-    (какого рода вариант), палитра остаётся в движке. Плагин, назначающий
-    цвета сам, — это второе приложение внутри первого.
-
-    `options` остаются строками нарочно. Контент едет на телефон отдельно от
-    APK, и список словарей положил бы установленную сборку насмерть; лишний
-    ключ рядом она просто не заметит.
-
-    `step` в ответе — имя ступени, которой карточку спросили **на самом деле**
-    (`plan` мог пропустить заданную вверх). Движок кладёт его в журнал; плагин
-    постарше это поле просто не вернёт, и в журнале останется пустая строка.
-
-    `easier` — повтор той же карточки следом за промахом в этой же сессии
-    (Р-22, темп «внутри сессии»): один неверный артикль гаснет заранее,
-    случайно каким из двух. Верный артикль этим не выдаётся — угадывать
-    приходится между ним и одним оставшимся, а не всеми тремя. Ось у него
-    своя: `easier` про повтор, ступень про место карточки на лестнице, и
-    складывать их не нужно — гаснет один вариант в обоих случаях.
+    `accents` — **роли**, а не цвета; `options` — строки, а не словари: лишний
+    ключ старая сборка не заметит, а другой тип положил бы её насмерть.
     """
-    if intro:
-        return _showing(card)
-    step, found = plan(card, rung, ctx)
-    if step in WANTS:
-        spec = _reverse(card, found["others"])
-    else:
-        spec = _forward(card, muted=easier or step == "ChoiceOfTwo",
-                        prop=found.get("prop", ""),
-                        prop_ru=found.get("prop_ru", ""))
-    # чем спросили — в журнал ответов, именем. Номер ступени движок и так
-    # знает, но спрошено бывает не тем: ступень без материала пропускается
-    # вверх, и записанный номер означал бы вопрос, которого не было
-    spec["step"] = step
-    return spec
+    step, found = LADDER.plan(card, rung, ctx)
+    return step.ask(card, found, ctx)
 
 
-def _forward(card, muted=False, prop="", prop_ru=""):
+def _forward(card, muted=False, prop="", prop_ru="", rng=random):
     """Слово вопросом, три артикля вариантами — то, чем колода была всегда.
 
     `prop` — опора ступени: косвенный пример или строка про окончание. Она
@@ -601,7 +329,7 @@ def _forward(card, muted=False, prop="", prop_ru=""):
     }
     if muted:
         wrong = [article for article in ARTICLES if article != card["answer"]]
-        input_spec["muted"] = [random.choice(wrong)]
+        input_spec["muted"] = [rng.choice(wrong)]
     spec = {
         "hint": card["translation"],
         "prompt": card["word"],
@@ -616,7 +344,7 @@ def _forward(card, muted=False, prop="", prop_ru=""):
     return spec
 
 
-def _reverse(card, others):
+def _reverse(card, others, rng=random):
     """Обратный выбор: дан артикль, выбрать из трёх слов своё.
 
     Легче холодного выбора из трёх, потому что решается **исключением**: род
@@ -628,13 +356,19 @@ def _reverse(card, others):
     кнопках. Роль называется только у артикля в вопросе — он и так дан.
     """
     options = [other["word"] for other in others] + [card["word"]]
-    random.shuffle(options)
+    rng.shuffle(options)
     return {
         "hint": REVERSE_HINT,
         "prompt": card["answer"],
         "shown": {"lead": "", "text": card["answer"]},
         "accent": card["answer"],
         "input": {"type": "choices", "options": options},
+        # id и слово отвлекающих — не для экрана, а для `check`, куда
+        # движок вернёт этот же spec вместе с ответом: неверный выбор здесь
+        # значит не только «не узнал целевое», но и «приписал чужой род не
+        # тому слову», и второе бьёт по карточке отвлекающего, а не целевой
+        "distractors": [{"id": other["id"], "word": other["word"]}
+                        for other in others],
     }
 
 
@@ -679,8 +413,15 @@ def subject(card):
             "example": card["example"]}
 
 
-def check(card, answer):
+def check(card, answer, spec=None):
     """Разбор ответа. `feedback` строкой оставлен для старых сборок движка.
+
+    `spec` — тот же словарь, что `render` вернул на экран (движок хранит его
+    как есть и отдаёт сюда вместе с ответом). Нужен только обратному выбору:
+    без списка отвлекающих (`spec["distractors"]`) неверный клик по чужому
+    слову было бы не с чем сверить. Движок постарше вызовет `check` без
+    третьего аргумента — отсюда значение по умолчанию, а не обязательный
+    параметр.
 
     Пример показывается **в обоих исходах**. Он не разбор ошибки, а вторая
     встреча со словом: `das Haus` в живой фразе — то, ради чего род и учат, и
@@ -691,20 +432,29 @@ def check(card, answer):
     показывать её тому, кто первую только что назвал верно, значит добавлять
     строку на каждую карточку ради случая, когда её никто не читает.
     """
-    article, word = card["answer"], card["word"]
     given = answer.strip().lower()
-    # спрашивали в обратную сторону (ступень 3), если ответили словом, а не
-    # артиклем. Направление видно по самому ответу, и передавать ступень сюда
-    # незачем: существительное с `der/die/das` не совпадает
-    forward = given in ARTICLES
-    correct = given == article if forward else given == word.lower()
+    # ступень, задавшая вопрос, едет в spec — её форма ответ и разбирает.
+    # Угадывать направление по ответу нельзя: слово-вариант, совпавшее с
+    # артиклем, разобралось бы как прямой вопрос
+    step = LADDER.by_name.get((spec or {}).get("step"))
+    if step is not None:
+        return step.judge(card, given, spec)
+    # spec нет (движок постарше зовёт без него) или ступень колоде незнакома:
+    # тогда по-старому — артикль в ответе значит прямой вопрос
+    form = FORWARD if given in ARTICLES else REVERSE
+    return form.judge(card, given, spec)
+
+
+def _judged(card, correct, expected):
+    """Отклик на ответ, общий у всех форм: что нажать, раскрытие, пример."""
+    article, word = card["answer"], card["word"]
     feedback = f"{article} {word}"
     if card["translation"]:
         feedback += f" — {card['translation']}"
     result = {
         "correct": correct,
         # что следовало нажать: на прямом вопросе артикль, на обратном слово
-        "answer": article if forward else word,
+        "answer": expected,
         "accent": article,
         "reveal": {"lead": article, "text": word},
         "feedback": feedback,
