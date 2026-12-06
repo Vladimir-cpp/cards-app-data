@@ -24,6 +24,45 @@ def lower(text):
     return text.strip().lower()
 
 
+# Опечатка — одна правка на слове от пяти букв (TODO, раздел 3 и «Волна 1»):
+# дешёвый порог, уточнится по журналу. Короче пяти букв одна правка — это уже
+# другое слово (`Hund`/`Mund`), а не промах пальцем.
+TYPO_MIN_LENGTH = 5
+TYPO_EDITS = 1
+
+
+def edits(a, b):
+    """Сколько правок между строками: вставка, удаление, замена и перестановка
+    соседних букв (`ie`/`ei` — промах пальцем, а не две ошибки).
+
+    Расстояние Левенштейна с перестановками (optimal string alignment).
+    """
+    if a == b:
+        return 0
+    previous2, previous = None, list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i] + [0] * len(b)
+        for j, cb in enumerate(b, 1):
+            current[j] = min(previous[j] + 1, current[j - 1] + 1,
+                             previous[j - 1] + (ca != cb))
+            if (i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb):
+                current[j] = min(current[j], previous2[j - 2] + 1)
+        previous2, previous = previous, current
+    return previous[-1]
+
+
+def is_typo(given, expected, same=lower):
+    """Ответ не тот, но отличается от верного опечаткой.
+
+    Сравнение после `same` — умляут, набранный как `ae`, опечаткой не
+    считается, он просто верный. Пустой ответ — не опечатка, а «не знаю».
+    """
+    given, expected = same(given), same(expected)
+    if not given or given == expected or len(expected) < TYPO_MIN_LENGTH:
+        return False
+    return edits(given, expected) <= TYPO_EDITS
+
+
 class Choice:
     """Выбор из вариантов. `muted` — один неверный погашен заранее."""
 
@@ -57,11 +96,19 @@ class Choice:
 
 
 class TypeIn:
-    """Ввод с клавиатуры: вспомнить, а не узнать среди вариантов."""
+    """Ввод с клавиатуры: вспомнить, а не узнать среди вариантов.
 
-    def __init__(self, question, answer, verdict, same=lower):
+    `typos` — отмечать в отклике `"typo": True`, если неверный ответ отличается
+    от верного опечаткой (`is_typo`). Ответ всё равно неверный: как с ним
+    обходиться, решает движок. Выключено по умолчанию, потому что одна буква
+    бывает ровно тем, чему учат: у глаголов `macht`/`machst` и
+    `fahrst`/`fährst` — не промах пальцем, а незнание формы.
+    """
+
+    def __init__(self, question, answer, verdict, same=lower, typos=False):
         self.question, self.answer = question, answer
         self.verdict, self.same = verdict, same
+        self.typos = typos
 
     def expected(self, card, spec=None):
         return self.answer(card)
@@ -73,5 +120,9 @@ class TypeIn:
 
     def judge(self, card, given, spec=None):
         expected = self.answer(card)
-        return self.verdict(card, self.same(given) == self.same(expected),
-                            expected)
+        correct = self.same(given) == self.same(expected)
+        result = self.verdict(card, correct, expected)
+        if (self.typos and not correct
+                and is_typo(given, expected, self.same)):
+            result = dict(result, typo=True)
+        return result

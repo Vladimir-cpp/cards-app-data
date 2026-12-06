@@ -161,8 +161,10 @@ LADDER = Ladder(
     # три формы, выбрать свою
     Step("ChoiceOfThree", Choice(_question, _forms, _answer, _verdict,
                                  same=_norm), needs=_other_forms),
-    # набрать самому — то, чем колода была всегда
-    Step("TypeIn", TypeIn(_question, _answer, _verdict, same=_norm)),
+    # набрать самому — то, чем колода была всегда. Опечаток не прощаем:
+    # одна буква у формы глагола — это и есть спряжение (`macht`/`machst`)
+    Step("TypeIn", TypeIn(_question, _answer, _verdict, same=_norm,
+                          typos=False)),
 )
 STEPS = LADDER.names
 TYPE_IN = LADDER["TypeIn"]
