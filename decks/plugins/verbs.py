@@ -1,7 +1,15 @@
 """Режим «Формы глаголов»: показан инфинитив и местоимение, надо ввести форму.
 
 Умляуты можно вводить как ae/oe/ue/ss: "du faehrst" засчитается как "du fährst".
+
+Лестница (шаг 7 плана перестройки, docs/refactoring-tasks.md) — на общих
+формах из `cardlib.forms`, тех же, что у артиклей: сначала узнать форму среди
+форм того же глагола, потом вспомнить и набрать. Порядок — гипотеза, как и у
+артиклей (TODO, «Порядок ступеней считается по журналу»).
 """
+
+from cardlib.forms import Choice, TypeIn
+from cardlib.ladder import Ladder, Step
 
 PLUGIN = "verbs"
 
@@ -93,27 +101,85 @@ def make_card(row):
     }
 
 
-def render(card, easier=False, rung=None, intro=False, ctx=None):
-    # текстовый ввод не выбирает из вариантов — снижать здесь нечего, но
-    # сигнатура общая у всех плагинов: движок зовёт render одинаково.
-    # Лестницы у глаголов пока нет вовсе: `rung`, `intro` и `ctx` приняты и
-    # не использованы, и это честнее, чем не принять и уронить движок
-    hint = f" — {card['translation']}" if card["translation"] else ""
-    return {
-        "prompt": f"{card['infinitive']}{hint}\n{card['pronoun']} ___",
-        "input": {"type": "text"},
-    }
-
-
-def check(card, answer):
-    return {
-        "correct": _norm(answer) == _norm(card["form"]),
-        "feedback": f"{card['pronoun']} {card['form']}",
-    }
-
-
 def _norm(s):
     s = s.strip().lower()
     for umlaut, ascii_ in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
         s = s.replace(umlaut, ascii_)
     return s
+
+
+# --- лестница ---------------------------------------------------------------
+
+def _other_forms(card, ctx):
+    """Две другие формы того же глагола — отвлекающие, или None.
+
+    Того же глагола, а не любые: `bist` против `habe` решается по инфинитиву
+    в вопросе, а `bist` против `bin` и `ist` — только знанием спряжения.
+    Совпавшие формы (`er macht` и `ihr macht`) в одном вопросе не стоят:
+    два одинаковых варианта — не задание, а лотерея. Пожеланий к знакомости
+    соседей нет (`prefer=()`): выбор идёт среди форм, а не слов, и шаткие
+    формы того же глагола — как раз то, что надо различать.
+    """
+    sample = getattr(ctx, "sample", None)
+    if sample is None:
+        return None
+
+    def where(other, selected):
+        if other["infinitive"] != card["infinitive"]:
+            return False
+        taken = {_norm(card["form"])} | {_norm(o["form"]) for o in selected}
+        return _norm(other["form"]) not in taken
+
+    others, _dropped = sample(2, like=card, where=where, prefer=())
+    return {"others": others} if len(others) == 2 else None
+
+
+def _question(card, found):
+    hint = f" — {card['translation']}" if card["translation"] else ""
+    return {"prompt": f"{card['infinitive']}{hint}\n{card['pronoun']} ___"}
+
+
+def _forms(card, found, rng):
+    options = [other["form"] for other in found["others"]] + [card["form"]]
+    rng.shuffle(options)
+    return options
+
+
+def _answer(card):
+    return card["form"]
+
+
+def _verdict(card, correct, expected):
+    return {"correct": correct, "answer": expected,
+            "feedback": f"{card['pronoun']} {card['form']}"}
+
+
+LADDER = Ladder(
+    # три формы того же глагола, одна неверная погашена
+    Step("ChoiceOfTwo", Choice(_question, _forms, _answer, _verdict,
+                               muted=True, same=_norm), needs=_other_forms),
+    # три формы, выбрать свою
+    Step("ChoiceOfThree", Choice(_question, _forms, _answer, _verdict,
+                                 same=_norm), needs=_other_forms),
+    # набрать самому — то, чем колода была всегда
+    Step("TypeIn", TypeIn(_question, _answer, _verdict, same=_norm)),
+)
+STEPS = LADDER.names
+TYPE_IN = LADDER["TypeIn"]
+
+
+def render(card, rung=None, ctx=None, **_old):
+    """Вопрос по ступени карточки. `easier`/`intro` движка постарше — в `_old`.
+
+    Карточка, у которой в базе ступени ещё нет именем (вся история глаголов
+    до шага 7), стоит на верхней — ввод, как и было: прогресс не обнуляется,
+    лестница достаётся новым словам.
+    """
+    step, found = LADDER.plan(card, rung, ctx)
+    return step.ask(card, found, ctx)
+
+
+def check(card, answer, spec=None):
+    """Разбор ответа той формой, что спросила; без spec — как ввод."""
+    step = LADDER.by_name.get((spec or {}).get("step"), TYPE_IN)
+    return step.judge(card, answer, spec)

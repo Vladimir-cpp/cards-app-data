@@ -3,6 +3,7 @@
 import inspect
 import random
 
+from cardlib.forms import Choice
 from cardlib.ladder import Ladder, Step
 
 PLUGIN = "articles"
@@ -215,23 +216,11 @@ def _neighbours(wish):
 # docs/refactoring-tasks.md). Формы возвращают те же словари, что и раньше:
 # контракт с движком (`spec`, `facade.normalize`) не меняется.
 
-class Choice:
-    """Слово вопросом, артикли вариантами. `muted` — гасить ли неверный заранее."""
-
-    def __init__(self, muted=False):
-        self.muted = muted
-
-    def ask(self, card, found, rng):
-        return _forward(card, muted=self.muted,
-                        prop=found.get("prop", ""),
-                        prop_ru=found.get("prop_ru", ""), rng=rng)
-
-    def judge(self, card, given, spec):
-        return _judged(card, given == card["answer"], card["answer"])
-
-
 class PickItem:
     """Обратный выбор: дан артикль, выбрать из трёх слов своё."""
+
+    def expected(self, card, spec=None):
+        return card["word"]
 
     def ask(self, card, found, rng):
         return _reverse(card, found["others"], rng)
@@ -257,25 +246,41 @@ class Show:
         return _showing(card)
 
 
+def _articles(card, found, rng):
+    # порядок артиклей постоянный: der / die / das стоят на своих местах, и
+    # рука привыкает к месту, а не ищет кнопку каждый раз
+    return list(ARTICLES)
+
+
+def _choice(muted=False):
+    """Прямой выбор: слово вопросом, артикли вариантами (`cardlib.forms`)."""
+    # через lambda: `_forward` и `_judged` объявлены ниже, рядом со своими
+    # соседями по разметке, а лестница собирается при импорте
+    return Choice(question=lambda card, found: _forward(card, found),
+                  options=_articles,
+                  answer=lambda card: card["answer"],
+                  verdict=lambda *args: _judged(*args), muted=muted)
+
+
 LADDER = Ladder(
     # косвенный пример: род закодирован определителем
-    Step("ShownWithGenderHint", Choice(), needs=_oblique_example),
+    Step("ShownWithGenderHint", _choice(), needs=_oblique_example),
     # суффикс называет окончание, но не сам род
-    Step("ShownWithSuffixHint", Choice(), needs=_suffix_support),
+    Step("ShownWithSuffixHint", _choice(), needs=_suffix_support),
     # дан артикль, выбрать слово; соседи знакомы
     Step("GroupOfKnownWords", PickItem(), needs=_neighbours(KNOWN)),
     # то же, но соседи сами шатаются
     Step("GroupOfShakyWords", PickItem(), needs=_neighbours(SHAKY)),
     # один неверный артикль погашен заранее
-    Step("ChoiceOfTwo", Choice(muted=True)),
+    Step("ChoiceOfTwo", _choice(muted=True)),
     # der / die / das — то, чем колода была всегда
-    Step("ChoiceOfThree", Choice()),
+    Step("ChoiceOfThree", _choice()),
 )
 # Форма показа. В лестнице её нет с 29.08.2026 (жалоба: «сразу к выбору из
 # трёх, а надо постепенно»); вернуть — строка `Step("NewWords", SHOW)` внизу
 # `LADDER` (план перестройки, шаг 6: показ — ступень, исход «видел»)
 SHOW = Show()
-FORWARD, REVERSE = Choice(), PickItem()
+FORWARD, REVERSE = _choice(), PickItem()
 
 # имена — для движка (`STEPS` он берёт у колоды) и для тестов
 STEPS = LADDER.names
@@ -314,22 +319,16 @@ def render(card, rung=None, ctx=None, **_old):
     return step.ask(card, found, ctx)
 
 
-def _forward(card, muted=False, prop="", prop_ru="", rng=random):
+def _forward(card, found):
     """Слово вопросом, три артикля вариантами — то, чем колода была всегда.
 
-    `prop` — опора ступени: косвенный пример или строка про окончание. Она
-    стоит **до** ответа, а не в отклике, и в этом вся ступень: у
-    `ShownWithGenderHint` род читается из формы определителя, у
-    `ShownWithSuffixHint` — из названного окончания.
+    `found["prop"]` — опора ступени: косвенный пример или строка про
+    окончание. Она стоит **до** ответа, а не в отклике, и в этом вся ступень:
+    у `ShownWithGenderHint` род читается из формы определителя, у
+    `ShownWithSuffixHint` — из названного окончания. Варианты и погашенный
+    неверный ставит форма (`cardlib.forms.Choice`); цвета вариантов — здесь,
+    это про род.
     """
-    input_spec = {
-        "type": "choices",
-        "options": list(ARTICLES),
-        "accents": {article: article for article in ARTICLES},
-    }
-    if muted:
-        wrong = [article for article in ARTICLES if article != card["answer"]]
-        input_spec["muted"] = [rng.choice(wrong)]
     spec = {
         "hint": card["translation"],
         "prompt": card["word"],
@@ -337,10 +336,11 @@ def _forward(card, muted=False, prop="", prop_ru="", rng=random):
         # туда встанет артикль, и строка не должна от этого сдвинуться. Какой
         # из вариантов шире, знает плагин, а не движок
         "reserve": max(ARTICLES, key=len),
-        "input": input_spec,
+        "input": {"accents": {article: article for article in ARTICLES}},
     }
-    if prop:
-        spec["notes"] = [{"text": prop, "weight": "loud", "detail": prop_ru}]
+    if found.get("prop"):
+        spec["notes"] = [{"text": found["prop"], "weight": "loud",
+                          "detail": found.get("prop_ru", "")}]
     return spec
 
 

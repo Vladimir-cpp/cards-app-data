@@ -1,25 +1,31 @@
 {
-  "version": 43,
+  "version": 44,
   "libs": [
     {
       "name": "ladder",
       "url": "cardlib/ladder.py",
       "sha256": "481793110a0d3215725d2b1ccc3e25656cf9049264c2bc9008f472a1ce688fd1",
       "version": 2
+    },
+    {
+      "name": "forms",
+      "url": "cardlib/forms.py",
+      "sha256": "28978b31c5d4bd64971e87322687a64a44485aa2fa94c0042da1f5341004d10a",
+      "version": 1
     }
   ],
   "plugins": [
     {
       "name": "articles",
       "url": "plugins/articles.py",
-      "version": 34,
-      "sha256": "9869962de7a0ccd741c0e973f9f8ad12b92a071550bb7f6bfbf4fa6d672b943e"
+      "version": 35,
+      "sha256": "9b50003f8bbf04955851529df4e37b6c6748f03a4b817b349dccabae08eedec7"
     },
     {
       "name": "verbs",
       "url": "plugins/verbs.py",
-      "version": 10,
-      "sha256": "60bf941c6f98a2d9f0c45f21902aa4b29979f9bb41bb76e41920131e2ff8ee1a"
+      "version": 11,
+      "sha256": "927079f8dc3a86b9191d4e880f58fd798a7e79da0d0f96106e7bf0285a2c3fce"
     }
   ],
   "feedback": {
