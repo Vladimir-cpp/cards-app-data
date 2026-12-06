@@ -164,7 +164,7 @@ LADDER = Ladder(
     # набрать самому — то, чем колода была всегда. Опечаток не прощаем:
     # одна буква у формы глагола — это и есть спряжение (`macht`/`machst`)
     Step("TypeIn", TypeIn(_question, _answer, _verdict, same=_norm,
-                          typos=False)),
+                          typos=False, lang="de")),
 )
 STEPS = LADDER.names
 TYPE_IN = LADDER["TypeIn"]

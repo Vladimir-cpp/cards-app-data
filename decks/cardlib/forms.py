@@ -105,10 +105,15 @@ class TypeIn:
     `fahrst`/`fährst` — не промах пальцем, а незнание формы.
     """
 
-    def __init__(self, question, answer, verdict, same=lower, typos=False):
+    def __init__(self, question, answer, verdict, same=lower, typos=False,
+                 lang=None):
         self.question, self.answer = question, answer
         self.verdict, self.same = verdict, same
         self.typos = typos
+        # на каком языке ответ: движок просит у клавиатуры эту раскладку и
+        # для `de` ставит кнопки `ä ö ü ß` над полем. Движок постарше ключа
+        # не знает и рисует поле, как раньше
+        self.lang = lang
 
     def expected(self, card, spec=None):
         return self.answer(card)
@@ -116,6 +121,8 @@ class TypeIn:
     def ask(self, card, found, rng):
         spec = self.question(card, found)
         spec["input"] = {"type": "text"}
+        if self.lang:
+            spec["input"]["lang"] = self.lang
         return spec
 
     def judge(self, card, given, spec=None):

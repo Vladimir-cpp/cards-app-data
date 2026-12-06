@@ -1,5 +1,5 @@
 {
-  "version": 45,
+  "version": 46,
   "libs": [
     {
       "name": "ladder",
@@ -10,8 +10,8 @@
     {
       "name": "forms",
       "url": "cardlib/forms.py",
-      "sha256": "d208a7fa8d0ca123f7db9dae559e2ce1b1193d0e4457021c13ee200f931ebb0c",
-      "version": 2
+      "sha256": "2548f7ffe4801e233986fc936e273fc9dac0f3e266f6567c4c46b0e5dcecca2f",
+      "version": 3
     }
   ],
   "plugins": [
@@ -24,8 +24,8 @@
     {
       "name": "verbs",
       "url": "plugins/verbs.py",
-      "version": 12,
-      "sha256": "414b6278eea26898e8cf1e0ee16ba26f1a840952c335ec27619a57b7e6ca7e78"
+      "version": 13,
+      "sha256": "a89c47ae7e0e0cfa00288ac892d62a3c049bb43769fe3a067a5921ca5258b95a"
     }
   ],
   "feedback": {
